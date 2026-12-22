@@ -1,0 +1,197 @@
+
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Тест по уставу — Advance RP Blue</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 20px; }
+    .card { max-width: 720px; margin: 0 auto; background: #1e293b; border-radius: 12px; padding: 20px; }
+    .hidden { display: none; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .timer { font-weight: 700; font-size: 20px; color: #38bdf8; }
+    .nums { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+    .nums button { width: 38px; height: 34px; border: 0; border-radius: 6px; background: #334155; color: #fff; cursor: pointer; }
+    .nums button.active { background: #38bdf8; color: #0f172a; font-weight: 700; }
+    .nums button.done { background: #16a34a; }
+    .opt { display: block; width: 100%; text-align: left; margin: 8px 0; padding: 12px; border: 1px solid #475569; border-radius: 8px; background: #0f172a; color: #e2e8f0; cursor: pointer; }
+    .opt.selected { border-color: #38bdf8; background: #0c4a6e; }
+    img.qimg { max-width: 100%; border-radius: 8px; margin: 10px 0; }
+    input { padding: 10px 12px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; width: 100%; box-sizing: border-box; margin-bottom: 10px; }
+    .btn { padding: 10px 16px; border: 0; border-radius: 8px; background: #38bdf8; color: #0f172a; font-weight: 700; cursor: pointer; }
+    .btn.secondary { background: #334155; color: #e2e8f0; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    th, td { border-bottom: 1px solid #334155; padding: 8px; text-align: left; }
+    .err { color: #f87171; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="startView">
+      <h2>Проверка знаний устава</h2>
+      <p>5 вопросов, 5 минут, одна попытка в сутки по МСК.</p>
+      <input id="nickInput" placeholder="Игровой ник (например, Ivan_Ivanov)">
+      <button class="btn" onclick="startTest()">Начать тест</button>
+      <button class="btn secondary" onclick="toggleAdmin(true)">Для лидера</button>
+      <div id="startErr" class="err"></div>
+    </div>
+
+    <div id="quizView" class="hidden">
+      <div class="top">
+        <div id="playerLabel"></div>
+        <div id="timer" class="timer">05:00</div>
+      </div>
+      <div id="nums" class="nums"></div>
+      <h3 id="qText"></h3>
+      <img id="qImg" class="qimg hidden" alt="Скриншот к вопросу">
+      <div id="opts"></div>
+      <div style="margin-top: 16px; display: flex; justify-content: space-between;">
+        <button class="btn secondary" onclick="step(-1)">Назад</button>
+        <button class="btn secondary" onclick="step(1)">Дальше</button>
+        <button class="btn" onclick="finishTest()">Завершить</button>
+      </div>
+    </div>
+
+    <div id="resultView" class="hidden">
+      <h2 id="resTitle"></h2>
+      <p id="resText"></p>
+      <button class="btn secondary" onclick="location.reload()">На главную</button>
+    </div>
+
+    <div id="adminView" class="hidden">
+      <h2>Список попыток</h2>
+      <input id="adminPass" type="password" placeholder="Пароль лидера">
+      <button class="btn" onclick="loadResults()">Показать</button>
+      <button class="btn secondary" onclick="filterPassedOnly()">Только сдавшие</button>
+      <button class="btn secondary" onclick="toggleAdmin(false)">Назад</button>
+      <div id="adminErr" class="err"></div>
+      <table>
+        <thead><tr><th>Ник</th><th>Дата (МСК)</th><th>Балл</th><th>Статус</th></tr></thead>
+        <tbody id="adminBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = 'https://google.com';
+    let state = { nick: '', expiresAt: 0, questions: [], answers: [], idx: 0, timerId: null, allRows: [] };
+
+    async function api(payload) {
+      const res = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      return res.json();
+    }
+
+    async function startTest() {
+      const nick = document.getElementById('nickInput').value.trim();
+      const err = document.getElementById('startErr');
+      err.textContent = '';
+      const data = await api({ action: 'start', nick });
+      if (!data.ok) { err.textContent = data.error; return; }
+
+      state.nick = data.nick;
+      state.expiresAt = data.expiresAt;
+      state.questions = data.questions;
+      state.answers = new Array(data.questions.length).fill(0);
+      state.idx = 0;
+
+      document.getElementById('startView').classList.add('hidden');
+      document.getElementById('quizView').classList.remove('hidden');
+      document.getElementById('playerLabel').textContent = state.nick;
+      renderQuestion();
+      tick();
+      state.timerId = setInterval(tick, 1000);
+    }
+
+    function renderQuestion() {
+      const nums = document.getElementById('nums');
+      nums.innerHTML = '';
+      state.questions.forEach((_, i) => {
+        const b = document.createElement('button');
+        b.textContent = i + 1;
+        if (i === state.idx) b.classList.add('active');
+        else if (state.answers[i]) b.classList.add('done');
+        b.onclick = () => { state.idx = i; renderQuestion(); };
+        nums.appendChild(b);
+      });
+
+      const q = state.questions[state.idx];
+      document.getElementById('qText').textContent = `${state.idx + 1}. ${q.text}`;
+      const img = document.getElementById('qImg');
+      if (q.image) { img.src = q.image; img.classList.remove('hidden'); }
+      else { img.classList.add('hidden'); img.removeAttribute('src'); }
+
+      const opts = document.getElementById('opts');
+      opts.innerHTML = '';
+      q.options.forEach((text, i) => {
+        const btn = document.createElement('button');
+        btn.className = 'opt' + (state.answers[state.idx] === i + 1 ? ' selected' : '');
+        btn.textContent = `${i + 1}. ${text}`;
+        btn.onclick = () => { state.answers[state.idx] = i + 1; renderQuestion(); };
+        opts.appendChild(btn);
+      });
+    }
+
+    function step(delta) {
+      const next = state.idx + delta;
+      if (next >= 0 && next < state.questions.length) {
+        state.idx = next;
+        renderQuestion();
+      }
+    }
+
+    function tick() {
+      const left = Math.max(0, Math.floor((state.expiresAt - Date.now()) / 1000));
+      const m = String(Math.floor(left / 60)).padStart(2, '0');
+      const s = String(left % 60).padStart(2, '0');
+      document.getElementById('timer').textContent = `${m}:${s}`;
+      if (left <= 0) finishTest();
+    }
+
+    async function finishTest() {
+      clearInterval(state.timerId);
+      const data = await api({ action: 'submit', nick: state.nick, answers: state.answers });
+      document.getElementById('quizView').classList.add('hidden');
+      document.getElementById('resultView').classList.remove('hidden');
+      if (!data.ok) {
+        document.getElementById('resTitle').textContent = 'Ошибка';
+        document.getElementById('resText').textContent = data.error;
+        return;
+      }
+      const labels = { PASSED: 'Устав сдан', FAILED: 'Не сдал', EXPIRED: 'Время вышло' };
+      document.getElementById('resTitle').textContent = labels[data.status] || data.status;
+      document.getElementById('resText').textContent = `Результат: ${data.score} из ${data.total} (проходной балл: ${data.passScore}).`;
+    }
+
+    function toggleAdmin(show) {
+      document.getElementById('startView').classList.toggle('hidden', show);
+      document.getElementById('adminView').classList.toggle('hidden', !show);
+    }
+
+    async function loadResults() {
+      const adminKey = document.getElementById('adminPass').value;
+      const err = document.getElementById('adminErr');
+      err.textContent = '';
+      const data = await api({ action: 'results', adminKey });
+      if (!data.ok) { err.textContent = data.error; return; }
+      state.allRows = data.results;
+      renderRows(state.allRows);
+    }
+
+    function filterPassedOnly() {
+      renderRows(state.allRows.filter(r => r.status === 'PASSED'));
+    }
+
+    function renderRows(rows) {
+      const body = document.getElementById('adminBody');
+      body.innerHTML = rows.map(r =>
+        `<tr><td>${r.nick}</td><td>${r.startedAt}</td><td>${r.score}</td><td>${r.status}</td></tr>`
+      ).join('');
+    }
+  </script>
+</body>
+</html>
